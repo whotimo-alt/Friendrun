@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Freerun Race</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#0b1630;color:#fff;font:16px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0}
+#hud{position:fixed;left:14px;right:14px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;justify-content:space-between;font-weight:800;text-shadow:0 2px 3px #000;pointer-events:none}
+#big{position:fixed;left:0;right:0;top:28%;text-align:center;font:900 clamp(36px,10vw,80px) system-ui;text-shadow:0 4px 8px #000;pointer-events:none}
+#menu{position:fixed;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;background:#0b1630dd;overflow:auto}
+#menu[hidden]{display:none}
+h1{font-size:clamp(36px,10vw,68px);font-style:italic;color:#ff8a1f}
+button,input{font:800 17px system-ui,sans-serif;border:0;border-radius:8px;padding:12px 18px}
+button{background:#ff8a1f;color:#111}button:disabled{opacity:.4}
+input{width:130px;text-align:center;text-transform:uppercase}
+.touch{display:none}
+@media(pointer:coarse){.touch{display:block}}
+#stick,#jump,#slide{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));border-radius:50%;touch-action:none;background:#fff4;color:#fff;z-index:2}
+#stick{left:20px;width:120px;height:120px}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fff;pointer-events:none}
+#jump{right:20px;width:96px;height:96px}
+#slide{right:128px;width:70px;height:70px;padding:0}
+</style>
+</head>
+<body>
+<div id="hud"><span id="clock"></span><span id="gap"></span><span id="speed"></span></div>
+<div id="big"></div>
+<div class="touch"><div id="stick"><div id="knob"></div></div><button id="slide">Slide</button><button id="jump">Jump</button></div>
+<div id="menu">
+  <h1>Freerun Race</h1>
+  <p id="status">Host a race and send your friend the code, or type theirs to join.</p>
+  <button id="host">Host a race</button>
+  <div><input id="code" maxlength="5" placeholder="CODE" aria-label="Room code"> <button id="join">Join</button></div>
+  <button id="start" disabled>Start race</button>
+  <button id="solo">Practice alone</button>
+  <p>WASD move, mouse look, Space jump (twice to double jump), Shift slide.<br>Jump at an orange wall and hold forward to wallrun.</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87b8ee);
+scene.fog=new THREE.Fog(0x87b8ee,50,190);
+const camera=new THREE.PerspectiveCamera(90,1,.1,400);
+camera.rotation.order='YXZ';
+scene.add(new THREE.HemisphereLight(0xffffff,0x334466,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(4,9,5);scene.add(sun);
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+// ---------- Course (identical for both players) ----------
+const boxes=[],checks=[];
+function box(x,y,z,w,h,d,color,wall){
+  const geo=new THREE.BoxGeometry(w,h,d);
+  const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color}));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:0x0b1630})));
+  m.position.set(x,y,z);scene.add(m);
+  boxes.push({x,y,z,w,h,d,wall});
+}
+let z=0,h=0;                       // far edge of the course so far, and its height
+function floor(len,width=8,color=0xdfe6f0,x=0){box(x,h-.5,z-len/2,width,1,len,color);z-=len}
+function pad(len=9){checks.push({z,y:h});floor(len,8,0x4fd1a5)}
+function wall(side,from,len){box(side*3.5,h+2,z-from-len/2,.6,7,len,0xff8a1f,true)}
+pad(12);
+for(const g of [4,5,6]){z-=g;floor(7)}                    // jumps
+z-=2;pad();
+wall(1,-2,21);z-=17;pad();                                // first wallrun
+wall(-1,-2,19);wall(1,14,19);z-=30;pad();                 // wall to wall
+for(let i=0;i<3;i++){z-=5;h+=2.4;floor(6)}                // double jumps upward
+pad();
+floor(12);box(0,h+2.3,z-.5,8,2,1,0xff3d5a);floor(12);     // slide under the red beam
+pad();
+for(const x of [-3,3,-3,3]){z-=5;floor(4,3.5,0xdfe6f0,x)} // zigzag
+z-=5;pad();
+wall(1,-2,17);wall(-1,12,17);wall(1,26,17);z-=41;pad();   // final run
+const FINISH=z+4;
+for(const x of [-4,4])box(x,h+3,FINISH,.5,6,.5,0xffd166);
+box(0,h+6,FINISH,8.5,1,.3,0xffd166);
+
+const rival=new THREE.Group();
+const red=new THREE.MeshLambertMaterial({color:0xff2e63});
+const body=new THREE.Mesh(new THREE.CylinderGeometry(.35,.35,1.2,12),red);body.position.y=.6;
+const head=new THREE.Mesh(new THREE.SphereGeometry(.3,12,10),red);head.position.y=1.5;
+rival.add(body,head);rival.visible=false;scene.add(rival);
+const rivalTo=new THREE.Vector3();
+
+// ---------- Player ----------
+const R=.4;
+let me,mode='menu',time=0,countdown=0,myTime=null,theirTime=null,saved=0;
+function reset(){
+  me={x:0,y:0,z:-3,vx:0,vy:0,vz:0,yaw:0,pitch:0,tall:1.7,air:1,ground:false,wall:0,wallTime:0,lock:0,lockSide:0,slide:0,tilt:0};
+  saved=0;time=0;
+}
+reset();
+const overlap=(b,tall=me.tall,x=me.x)=>x+R>b.x-b.w/2&&x-R<b.x+b.w/2&&me.z+R>b.z-b.d/2&&me.z-R<b.z+b.d/2&&me.y+tall>b.y-b.h/2&&me.y<b.y+b.h/2;
+function moveAxis(a,v,dt){
+  me[a]+=v*dt;
+  for(const b of boxes)if(overlap(b)){
+    const top=b.y+b.h/2;
+    if(a!=='y'&&top-me.y<.4){me.y=top;continue}   // hop up small ledges
+    const size=a==='x'?b.w:a==='z'?b.d:b.h;
+    const low=a==='y'?me.tall:R, high=a==='y'?0:R;
+    me[a]=v>0?b[a]-size/2-low-.001:b[a]+size/2+high+.001;
+    if(a==='y'){if(v<0)me.ground=true;me.vy=0}else me['v'+a]=0;
+  }
+}
+function respawn(){
+  const c=checks[saved];
+  me.x=me.vx=me.vy=me.vz=0;me.y=c.y;me.z=c.z-3;me.yaw=0;me.slide=0;me.tall=1.7;me.wall=0;
+}
+
+// ---------- Input ----------
+const keys={},stickMove={x:0,y:0};let jumpQueued=false,slideQueued=false;
+addEventListener('keydown',e=>{
+  if(e.target.id==='code')return;
+  keys[e.code]=true;
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)jumpQueued=true}
+  if(e.code.startsWith('Shift')&&!e.repeat)slideQueued=true;
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+function look(dx,dy,s){me.yaw-=dx*s;me.pitch=Math.max(-1.4,Math.min(1.4,me.pitch-dy*s))}
+const cv=renderer.domElement;let drag=null;
+function lock(){if(matchMedia('(pointer:fine)').matches&&cv.requestPointerLock){try{const r=cv.requestPointerLock();if(r)r.catch(()=>{})}catch{}}}
+cv.addEventListener('pointerdown',e=>{lock();drag={id:e.pointerId,x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{
+  if(document.pointerLockElement===cv||!drag||e.pointerId!==drag.id)return;
+  look(e.clientX-drag.x,e.clientY-drag.y,.006);drag.x=e.clientX;drag.y=e.clientY;
+});
+cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('pointercancel',()=>drag=null);
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===cv)look(e.movementX,e.movementY,.0022)});
+const stick=$('stick');let stickId=null;
+function steer(e){
+  const r=stick.getBoundingClientRect();
+  const x=(e.clientX-r.left-60)/40,y=(e.clientY-r.top-60)/40,l=Math.max(1,Math.hypot(x,y));
+  stickMove.x=x/l;stickMove.y=y/l;$('knob').style.transform=`translate(${x/l*35}px,${y/l*35}px)`;
+}
+function letGo(){stickId=null;stickMove.x=stickMove.y=0;$('knob').style.transform=''}
+stick.addEventListener('pointerdown',e=>{stickId=e.pointerId;stick.setPointerCapture(stickId);steer(e)});
+stick.addEventListener('pointermove',e=>{if(e.pointerId===stickId)steer(e)});
+stick.addEventListener('pointerup',letGo);stick.addEventListener('pointercancel',letGo);
+$('jump').addEventListener('pointerdown',()=>jumpQueued=true);
+$('slide').addEventListener('pointerdown',()=>slideQueued=true);
+
+// ---------- Online ----------
+let peer=null,conn=null,isHost=false;
+const say=t=>$('status').textContent=t;
+const send=m=>{if(conn&&conn.open)conn.send(m)};
+function wire(c){
+  conn=c;
+  c.on('open',()=>{rival.visible=true;$('start').disabled=!isHost;say(isHost?'Friend connected. Press Start race.':'Connected. Waiting for the host to start.')});
+  c.on('data',m=>{
+    if(!m)return;
+    if(m.t==='start'&&!isHost)begin();
+    if(m.t==='pos'&&[m.x,m.y,m.z].every(Number.isFinite))rivalTo.set(m.x,m.y,m.z);
+    if(m.t==='finish'&&Number.isFinite(m.time)){theirTime=m.time;result()}
+  });
+  c.on('close',()=>{conn=null;rival.visible=false;$('start').disabled=true;say('Your friend disconnected.');openMenu()});
+}
+function online(id,ready){
+  if(!window.Peer)return say('The online library did not load. Check your connection and refresh.');
+  if(peer)peer.destroy();
+  conn=null;say('Connecting...');
+  peer=id?new Peer(id):new Peer();
+  peer.on('open',ready);
+  peer.on('error',e=>say(e.type==='peer-unavailable'?'No race with that code. Check it and try again.':`Connection problem (${e.type}). Try again.`));
+}
+$('host').onclick=()=>{
+  const code=Math.random().toString(36).slice(2,7).toUpperCase();isHost=true;
+  online('freerun-race-'+code,()=>{say(`Your code is ${code}. Send it to your friend and keep this tab open.`);
+    peer.on('connection',c=>{if(conn&&conn.open)c.close();else wire(c)})});
+};
+$('join').onclick=()=>{
+  const code=$('code').value.trim().toUpperCase();if(!code)return say('Type the code first.');
+  isHost=false;online(null,()=>wire(peer.connect('freerun-race-'+code)));
+};
+$('start').onclick=()=>{send({t:'start'});begin()};
+$('solo').onclick=()=>begin();
+function openMenu(){mode='menu';$('menu').hidden=false;$('big').textContent='';if(document.exitPointerLock)document.exitPointerLock()}
+function begin(){
+  reset();myTime=theirTime=null;countdown=3;mode='count';
+  rivalTo.set(1.5,0,-3);rival.position.copy(rivalTo);
+  $('menu').hidden=true;document.activeElement.blur();lock();
+}
+function result(){
+  if(myTime===null){say('Your friend finished. Keep going!');return}
+  const text=!conn?`Finished in ${myTime.toFixed(2)}s`:theirTime===null?`Your time ${myTime.toFixed(2)}s. Waiting for your friend.`:
+    `${myTime<theirTime?'You win!':'You lose.'} You ${myTime.toFixed(2)}s, friend ${theirTime.toFixed(2)}s.`;
+  openMenu();say(text);
+}
+
+// ---------- Simulation ----------
+function update(dt){
+  if(mode==='count'){countdown-=dt;jumpQueued=slideQueued=false;$('big').textContent=Math.ceil(countdown);if(countdown<=0){mode='race';$('big').textContent='GO!'}return}
+  if(mode!=='race')return;
+  time+=dt;if(time>.8)$('big').textContent='';
+  const f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-stickMove.y, s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+stickMove.x;
+  const sin=Math.sin(me.yaw),cos=Math.cos(me.yaw),len=Math.max(1,Math.hypot(f,s));
+  const wx=(s*cos-f*sin)/len, wz=(-s*sin-f*cos)/len;
+  const speed=Math.hypot(me.vx,me.vz);
+
+  if(slideQueued&&me.ground&&speed>5&&me.slide<=0){me.slide=.8;me.vx*=1.35;me.vz*=1.35}
+  slideQueued=false;
+  me.slide-=dt;
+  // stand back up only when there is headroom
+  if(me.slide>0)me.tall=.8;else if(!boxes.some(b=>overlap(b,1.7)))me.tall=1.7;
+
+  if(me.ground){
+    const low=me.tall<1;
+    const k=low?(me.slide>0?.6:4):14, top=low&&me.slide<=0?5:10;
+    const t=Math.min(1,k*dt);
+    me.vx+=((low&&me.slide>0?me.vx:wx*top)-me.vx)*t;
+    me.vz+=((low&&me.slide>0?me.vz:wz*top)-me.vz)*t;
+  }else{
+    me.vx+=wx*22*dt;me.vz+=wz*22*dt;          // air control that keeps momentum
+    const now=Math.hypot(me.vx,me.vz),cap=Math.max(10,speed);
+    if(now>cap){me.vx*=cap/now;me.vz*=cap/now}
+  }
+
+  // wallrun: airborne, pushing forward, next to an orange wall
+  me.lock-=dt;me.wall=0;
+  if(!me.ground&&f>.3&&me.wallTime<2)for(const side of [-1,1]){
+    if(me.lock>0&&side===me.lockSide)continue;
+    if(boxes.some(b=>b.wall&&overlap(b,me.tall,me.x+side*.35)))me.wall=side;
+  }
+  if(me.wall){
+    if(!me.wallTime)me.vy=Math.max(me.vy,2);
+    me.wallTime+=dt;me.air=1;me.vx=me.wall*2;
+    if(me.vz>-10)me.vz=Math.max(-10,me.vz-30*dt);
+  }
+  if(jumpQueued){
+    if(me.wall){me.vy=8.5;me.vx=-me.wall*9;me.lock=.45;me.lockSide=me.wall;me.wall=0;me.wallTime=0}
+    else if(me.ground){me.vy=8.5;me.slide=0}
+    else if(me.air>0){me.vy=8.5;me.air--;if(f||s){const v=Math.max(10,speed);me.vx=wx*v;me.vz=wz*v}}
+    jumpQueued=false;
+  }
+  me.vy=Math.max(-30,me.vy-(me.wall?5:22)*dt);
+  moveAxis('x',me.vx,dt);moveAxis('z',me.vz,dt);
+  me.ground=false;moveAxis('y',me.vy,dt);
+  if(me.ground){me.air=1;me.wallTime=0;me.lock=0}
+
+  checks.forEach((c,i)=>{if(i>saved&&me.ground&&me.z<c.z&&Math.abs(me.y-c.y)<.1)saved=i});
+  if(me.y<checks[saved].y-9||keys.KeyR)respawn();
+  if(me.z<FINISH&&me.y>h-1){myTime=time;mode='done';send({t:'finish',time});result()}
+}
+
+// ---------- Loop ----------
+let prev=0,acc=0,sent=0;
+function frame(now){
+  const dt=Math.min((now-prev)/1000,.1);prev=now;acc+=dt;
+  while(acc>=1/120){update(1/120);acc-=1/120}
+  if(now-sent>50){sent=now;send({t:'pos',x:me.x,y:me.y,z:me.z})}
+  rival.position.lerp(rivalTo,.3);
+  me.tilt+=(me.wall*.22-me.tilt)*.15;
+  camera.position.set(me.x,me.y+me.tall-.15,me.z);
+  camera.rotation.set(me.pitch,me.yaw,me.tilt);
+  $('clock').textContent=`${time.toFixed(1)}s`;
+  const ahead=me.z-rivalTo.z;
+  $('gap').textContent=conn&&mode==='race'?`Friend ${Math.abs(ahead).toFixed(0)}m ${ahead>0?'ahead':'behind'}`:`${Math.max(0,me.z-FINISH).toFixed(0)}m to go`;
+  $('speed').textContent=`${Math.hypot(me.vx,me.vz).toFixed(0)} m/s`;
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
