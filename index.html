@@ -23,12 +23,16 @@ input{width:130px;text-align:center;text-transform:uppercase}
 #knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fff;pointer-events:none}
 #jump{right:20px;width:96px;height:96px}
 #slide{right:128px;width:70px;height:70px;padding:0}
+#keys{border-collapse:collapse;font-size:14px}#keys td,#keys th{border-bottom:1px solid #fff4;padding:5px 9px;text-align:left}
+#item{position:fixed;left:0;right:0;bottom:calc(150px + env(safe-area-inset-bottom,0px));text-align:center;font-weight:900;color:#ffd166;text-shadow:0 2px 4px #000;pointer-events:none}
+#use{position:fixed;right:20px;bottom:calc(130px + env(safe-area-inset-bottom,0px));width:70px;height:70px;border-radius:50%;padding:0;z-index:2}
 </style>
 </head>
 <body>
 <div id="hud"><span id="clock"></span><span id="gap"></span><span id="speed"></span></div>
 <div id="big"></div>
-<div class="touch"><div id="stick"><div id="knob"></div></div><button id="slide">Slide</button><button id="jump">Jump</button></div>
+<div id="item"></div>
+<div class="touch"><div id="stick"><div id="knob"></div></div><button id="slide">Slide</button><button id="jump">Jump</button><button id="use">Use</button></div>
 <div id="menu">
   <h1>Freerun Race</h1>
   <p id="status">Host a race and send your friend the code, or type theirs to join.</p>
@@ -36,7 +40,17 @@ input{width:130px;text-align:center;text-transform:uppercase}
   <div><input id="code" maxlength="5" placeholder="CODE" aria-label="Room code"> <button id="join">Join</button></div>
   <button id="start" disabled>Start race</button>
   <button id="solo">Practice alone</button>
-  <p>WASD move, mouse look, Space jump (twice to double jump), hold Shift or C to crouch and slide.<br>Jump out of a slide to keep your speed, and hold crouch as you land to slide again.<br>Jump at an orange wall and hold forward to wallrun.</p>
+  <button id="help">Controls</button>
+  <table id="keys" hidden>
+    <tr><th>Action</th><th>PC</th><th>Phone</th></tr>
+    <tr><td>Move</td><td>WASD</td><td>Stick</td></tr>
+    <tr><td>Look</td><td>Mouse</td><td>Drag</td></tr>
+    <tr><td>Jump, double jump</td><td>Space</td><td>Jump</td></tr>
+    <tr><td>Crouch, slide</td><td>Shift or C</td><td>Slide</td></tr>
+    <tr><td>Wallrun</td><td colspan="2">Jump at an orange wall, hold forward</td></tr>
+    <tr><td>Use pickup</td><td>E or click</td><td>Use</td></tr>
+    <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
+  </table>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -49,7 +63,7 @@ document.body.prepend(renderer.domElement);
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x87b8ee);
 scene.fog=new THREE.Fog(0x87b8ee,50,190);
-const camera=new THREE.PerspectiveCamera(90,1,.1,400);
+const camera=new THREE.PerspectiveCamera(90,1,.1,900);
 camera.rotation.order='YXZ';
 scene.add(new THREE.HemisphereLight(0xffffff,0x334466,.9));
 const sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(4,9,5);scene.add(sun);
@@ -63,7 +77,7 @@ function box(x,y,bz,w,ht,d,color,wall){
   const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color}));
   m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:0x0b1630})));
   m.position.set(x,y,bz);course.add(m);
-  boxes.push({x,y,z:bz,w,h:ht,d,wall});
+  const b={x,y,z:bz,w,h:ht,d,wall};boxes.push(b);return b;
 }
 // place things relative to the end of the course, without moving it
 const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,0xdfe6f0);
@@ -84,22 +98,65 @@ const forkLeap=(m=1)=>{plat(-9*m,3,9);plat(-14*m,16,9);plat(-9*m,29,8);plat(4*m,
 // split C: a high narrow beam, or a low slide lane with ground gaps
 const forkHigh=(m=1)=>{plat(4*m,4,4,3,2.2);plat(5*m,12,25,1.2,4);plat(-5*m,4,13,5);plat(-5*m,22,13,5);beam(-5*m,11,5);beam(-5*m,29,5);z-=40;pad()};
 
+const boost=(x,from,len)=>{box(x,h-.5,z-from-len/2,4,1,len,0xffe14d).boost=true;
+  for(let k=3;k<len;k+=5){const a=new THREE.Mesh(new THREE.ConeGeometry(.8,1.6,3),new THREE.MeshBasicMaterial({color:0xff8a1f}));a.rotation.x=-Math.PI/2;a.scale.z=.05;a.position.set(x,h+.05,z-from-k);course.add(a)}};
+// split D: easy platforms with small gaps, or tiny pillars that pay off with a boost lane
+const gauntlet=(m=1)=>{for(const from of [4,18,32,46])plat(-9*m,from,10);
+  plat(6*m,5,1.8,1.8);plat(8.5*m,13,1.8,1.8);plat(5.5*m,21,1.8,1.8);boost(7*m,28,29);z-=60;pad()};
 const LEVELS=[
-  ['Rooftops',0x87b8ee,[gaps,()=>forkRun(),climb,slide,walls]],
-  ['Sunset works',0xffa978,[slide,()=>forkLeap(),walls,()=>forkHigh(),zigzag]],
-  ['Night spire',0x273466,[()=>forkHigh(-1),()=>forkRun(-1),climb,()=>forkLeap(-1),zigzag,walls]]
+  ['Rooftops',0x87b8ee,[gaps,()=>forkRun(),()=>gauntlet(),climb,slide,walls]],
+  ['Sunset works',0xffa978,[slide,()=>forkLeap(),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag]],
+  ['Night spire',0x273466,[()=>forkHigh(-1),()=>forkRun(-1),climb,()=>gauntlet(),()=>forkLeap(-1),zigzag,walls]]
 ];
+let orbs=[];
+const lam=c=>new THREE.MeshLambertMaterial({color:c});
+function shape(geo,color,x,y,sz,parent=course){const m=new THREE.Mesh(geo,lam(color));m.position.set(x,y,sz);parent.add(m);return m}
+const cone=(r,ht,c,x,y,sz,sides=7)=>shape(new THREE.ConeGeometry(r,ht,sides),c,x,y+ht/2,sz);
+function scenery(n,end){
+  let seed=n*97+5;const rand=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const G=-35, ground=shape(new THREE.PlaneGeometry(1400,1400),[0x4f9d55,0xe3b866,0xdfe9f5][n],0,G,end/2);
+  ground.rotation.x=-Math.PI/2;
+  for(let k=0;k<26;k++){ // mountains or dunes on both sides
+    const side=k%2?1:-1,x=side*(75+rand()*90),sz=60-(k/26)*(120-end),r=25+rand()*30,ht=30+rand()*55;
+    if(n===1){const d=shape(new THREE.SphereGeometry(r,10,6),0xd9a050,x,G,sz);d.scale.y=.35;if(k%7===0)cone(22,34,0xc98d3c,x*.8,G,sz-20,4)}
+    else{cone(r,ht,n?0x3b4a78:0x60708c,x,G,sz);cone(r*.35,ht*.35,0xffffff,x,G+ht*.66,sz)}
+  }
+  for(let k=0;k<110;k++){ // trees or cacti
+    const x=(rand()<.5?-1:1)*(16+rand()*50),sz=20-rand()*(40-end),s=.7+rand();
+    if(n===1){shape(new THREE.CylinderGeometry(s,s,14*s,6),0x3f7d3a,x,G+7*s,sz);shape(new THREE.BoxGeometry(5*s,1.2*s,1.2*s),0x3f7d3a,x,G+9*s,sz)}
+    else{shape(new THREE.CylinderGeometry(s,s,6,5),0x6b4a2f,x,G+3,sz);cone(5*s,16*s,n?0x2c5a58:0x2f7d43,x,G+5,sz)}
+  }
+}
+function trophy(y,sz){
+  const gold=0xffc400,add=(geo,c,dy)=>shape(geo,c,0,y+dy,sz);
+  add(new THREE.BoxGeometry(10,3,10),0x2b2b3a,1.5);
+  add(new THREE.CylinderGeometry(2,3.5,2,20),gold,4);
+  add(new THREE.CylinderGeometry(1,1,5,16),gold,7.5);
+  add(new THREE.CylinderGeometry(6,2,8,24),gold,14);
+  add(new THREE.TorusGeometry(6,.5,8,32),gold,18).rotation.x=Math.PI/2;
+  for(const side of [-1,1])shape(new THREE.TorusGeometry(3,.6,8,24),gold,side*6,y+14.5,sz);
+}
+const ITEMS={shove:'Shove',slow:'Slow',fog:'Fog'};
+function pickups(){
+  orbs=checks.slice(1).map((c,i)=>{
+    const kind=Object.keys(ITEMS)[i%3],m=shape(new THREE.OctahedronGeometry(.6),[0xff2e63,0x4aa8ff,0xb06cff][i%3],i%2?3:-3,c.y+1.2,c.z-6);
+    return {m,kind};
+  });
+}
+
 function loadLevel(n){
   level=n;
   if(course)scene.remove(course);
   course=new THREE.Group();scene.add(course);
-  boxes=[];checks=[];z=0;h=0;
+  boxes=[];checks=[];z=0;h=0;orbs=[];
   scene.background=new THREE.Color(LEVELS[n][1]);scene.fog.color.set(LEVELS[n][1]);
   pad(12);
   for(const part of LEVELS[n][2])part();
   FINISH=z+4;
   for(const x of [-6,6])box(x,h+3,FINISH,.5,6,.5,0xffd166);
   box(0,h+6,FINISH,12.5,1,.3,0xffd166);
+  box(0,h-.5,FINISH-16,14,1,30,0x4fd1a5);
+  trophy(h,FINISH-22);scenery(n,FINISH);pickups();
 }
 loadLevel(0);
 
@@ -112,10 +169,11 @@ const rivalTo=new THREE.Vector3();
 
 // ---------- Player ----------
 const R=.4;
+let held=null,slowed=0,fogged=0,immune=0;
 let me,mode='menu',time=0,countdown=0,myTime=null,theirTime=null,saved=0;
 function reset(){
   me={x:0,y:0,z:-3,vx:0,vy:0,vz:0,yaw:0,pitch:0,tall:1.7,air:1,ground:false,wall:0,wallTime:0,lock:0,lockSide:0,slide:0,cool:0,buffer:0,tilt:0};
-  saved=0;time=0;
+  saved=0;time=0;held=null;slowed=fogged=immune=0;for(const o of orbs)o.m.visible=true;
 }
 reset();
 const overlap=(b,tall=me.tall,x=me.x)=>x+R>b.x-b.w/2&&x-R<b.x+b.w/2&&me.z+R>b.z-b.d/2&&me.z-R<b.z+b.d/2&&me.y+tall>b.y-b.h/2&&me.y<b.y+b.h/2;
@@ -127,7 +185,7 @@ function moveAxis(a,v,dt){
     const size=a==='x'?b.w:a==='z'?b.d:b.h;
     const low=a==='y'?me.tall:R, high=a==='y'?0:R;
     me[a]=v>0?b[a]-size/2-low-.001:b[a]+size/2+high+.001;
-    if(a==='y'){if(v<0)me.ground=true;me.vy=0}else me['v'+a]=0;
+    if(a==='y'){if(v<0){me.ground=true;me.on=b}me.vy=0}else me['v'+a]=0;
   }
 }
 function respawn(){
@@ -149,7 +207,7 @@ addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
 function look(dx,dy,s){me.yaw-=dx*s;me.pitch=Math.max(-1.4,Math.min(1.4,me.pitch-dy*s))}
 const cv=renderer.domElement;let drag=null;
 function lock(){if(matchMedia('(pointer:fine)').matches&&cv.requestPointerLock){try{const r=cv.requestPointerLock();if(r)r.catch(()=>{})}catch{}}}
-cv.addEventListener('pointerdown',e=>{lock();drag={id:e.pointerId,x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointerdown',e=>{if(document.pointerLockElement===cv)useItem();lock();drag={id:e.pointerId,x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
 cv.addEventListener('pointermove',e=>{
   if(document.pointerLockElement===cv||!drag||e.pointerId!==drag.id)return;
   look(e.clientX-drag.x,e.clientY-drag.y,.006);drag.x=e.clientX;drag.y=e.clientY;
@@ -170,6 +228,27 @@ $('jump').addEventListener('pointerdown',()=>jumpQueued=true);
 $('slide').addEventListener('pointerdown',()=>{slideQueued=slideHeld=true});
 for(const t of ['pointerup','pointercancel','pointerleave'])$('slide').addEventListener(t,()=>slideHeld=false);
 
+// ---------- Pickups ----------
+function note(t){$('item').textContent=t;clearTimeout(note.t);note.t=setTimeout(()=>showItem(),1800)}
+const showItem=()=>$('item').textContent=held?`${ITEMS[held]} ready: press E`:'';
+function useItem(){
+  if(mode!=='race'||!held)return;
+  const kind=held;held=null;
+  if(conn&&conn.open){send({t:'hit',kind,round});note(`${ITEMS[kind]} sent!`)}else note('No rival to hit in practice');
+}
+function hit(kind){
+  if(mode!=='race'||immune>0||!ITEMS[kind])return;
+  immune=4;
+  me.air=1;me.wallTime=0;              // always leave a double jump to recover with
+  if(kind==='shove'){me.vx=(Math.random()<.5?-1:1)*8;me.vy=7;me.ground=false;me.wall=0;me.lock=.3;me.lockSide=0}
+  if(kind==='slow')slowed=2;
+  if(kind==='fog')fogged=2.5;
+  note(`Your friend used ${ITEMS[kind]} on you!`);
+}
+addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&e.target.id!=='code')useItem()});
+$('use').addEventListener('pointerdown',useItem);
+$('help').onclick=()=>$('keys').hidden=!$('keys').hidden;
+
 // ---------- Online ----------
 let peer=null,conn=null,isHost=false,round=0,scored=false;
 const wins={me:0,them:0};
@@ -181,6 +260,7 @@ function wire(c){
   c.on('data',m=>{
     if(!m)return;
     if(m.t==='start'&&!isHost&&LEVELS[m.level]){round=m.round;loadLevel(m.level);begin()}
+    if(m.t==='hit'&&m.round===round)hit(m.kind);
     if(m.t==='pos'&&[m.x,m.y,m.z].every(Number.isFinite))rivalTo.set(m.x,m.y,m.z);
     if(m.t==='finish'&&m.round===round&&Number.isFinite(m.time)){theirTime=m.time;result()}
   });
@@ -252,7 +332,7 @@ function update(dt){
     const top=me.tall<1?5:10, now=Math.hypot(me.vx,me.vz);
     if(me.slide>0||(now>top+.5&&(f||s)&&me.tall>1)){
       // keep momentum: bleed speed slowly and steer without losing it
-      const next=Math.max(0,now-(me.slide>0?3:5)*dt);
+      const next=Math.max(0,now-(me.on&&me.on.boost?0:me.slide>0?3:5)*dt);
       me.vx+=wx*20*dt;me.vz+=wz*20*dt;
       const l=Math.hypot(me.vx,me.vz)||1;me.vx*=next/l;me.vz*=next/l;
     }else{
@@ -282,8 +362,12 @@ function update(dt){
     else if(me.air>0){me.vy=8.5;me.air--;if(f||s){const v=Math.max(10,speed);me.vx=wx*v;me.vz=wz*v}}
     jumpQueued=false;
   }
+  slowed-=dt;fogged-=dt;immune-=dt;
+  if(me.ground&&me.on.boost){const v=Math.hypot(me.vx,me.vz);if(v<20){me.vz-=45*dt}}
+  for(const o of orbs)if(o.m.visible&&!held&&Math.hypot(o.m.position.x-me.x,o.m.position.z-me.z)<1.6&&Math.abs(o.m.position.y-me.y-1)<2){o.m.visible=false;held=o.kind;showItem()}
+  const drag=slowed>0?.65:1;
   me.vy=Math.max(-30,me.vy-(me.wall?5:22)*dt);
-  moveAxis('x',me.vx,dt);moveAxis('z',me.vz,dt);
+  moveAxis('x',me.vx*drag,dt);moveAxis('z',me.vz*drag,dt);
   me.ground=false;moveAxis('y',me.vy,dt);
   if(me.ground){me.air=1;me.wallTime=0;me.lock=0}
 
@@ -299,6 +383,8 @@ function frame(now){
   while(acc>=1/120){update(1/120);acc-=1/120}
   if(now-sent>50){sent=now;send({t:'pos',x:me.x,y:me.y,z:me.z})}
   rival.position.lerp(rivalTo,.3);
+  for(const o of orbs)o.m.rotation.y+=dt*2;
+  scene.fog.near=fogged>0?3:120;scene.fog.far=fogged>0?28:520;
   me.tilt+=(me.wall*.22-me.tilt)*.15;
   camera.position.set(me.x,me.y+me.tall-.15,me.z);
   camera.rotation.set(me.pitch,me.yaw,me.tilt);
